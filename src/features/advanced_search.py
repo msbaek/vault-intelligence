@@ -153,14 +153,16 @@ class AdvancedSearchEngine:
                 logger.warning(f"⚠️  대규모 vault 감지 ({len(self.documents)}개 문서)")
                 logger.warning(f"📊 성능 최적화를 위해 --sample-size {recommended_size} 옵션 사용을 권장합니다")
             
-            # BGE-M3 임베딩 엔진 훈련 (샘플링 지원)
-            all_contents = [doc.content for doc in self.documents]
-            all_paths = [doc.path for doc in self.documents]
-            self.engine.fit_documents(all_contents, all_paths, sample_size=sample_size)
-            logger.info("BGE-M3 임베딩 엔진 훈련 완료")
-            
-            # 샘플링 모드일 때는 BGE-M3 엔진의 임베딩을 직접 사용
+            # 샘플링 모드일 때만 엔진을 fit 하고 그 임베딩을 직접 사용한다.
+            # fit_documents()는 SQLite 캐시를 확인하지 않고 전달받은 문서를 모두 인코딩하며,
+            # 그 결과(engine.dense_embeddings)는 이 분기에서만 읽힌다. 샘플링이 아닌 경로에서
+            # 호출하면 전체 문서를 인코딩한 뒤 결과를 버리게 된다 (2026-10-06: 증분 재인덱싱
+            # 4~10시간의 원인). 일반 경로는 아래 캐시 루프가 변경된 문서만 인코딩한다.
             if sample_size and sample_size < len(self.documents):
+                all_contents = [doc.content for doc in self.documents]
+                all_paths = [doc.path for doc in self.documents]
+                self.engine.fit_documents(all_contents, all_paths, sample_size=sample_size)
+                logger.info("BGE-M3 임베딩 엔진 훈련 완료")
                 logger.info("📊 샘플링 모드: BGE-M3 엔진의 임베딩을 직접 사용")
                 embeddings_list = []
                 
