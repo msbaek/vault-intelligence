@@ -20,6 +20,7 @@ export PATH="/Users/msbaek/.local/bin:/Users/msbaek/bin:/opt/homebrew/bin:/usr/b
 VIS="/Users/msbaek/.local/bin/vis"
 VISD="/Users/msbaek/bin/visd"
 NOTIFIER="/opt/homebrew/bin/terminal-notifier"
+CAFFEINATE="/usr/bin/caffeinate"
 HEALTH_URL="http://localhost:8741/health"
 
 LOG_DIR="$HOME/.claude/logs/vis-reindex"
@@ -136,7 +137,11 @@ if [[ "$DRYRUN" == "1" ]]; then
   echo "[$(ts)] (dry-run) vis reindex $FORCE_FLAG 생략" | tee -a "$RUN_LOG"
 else
   echo "[$(ts)] vis reindex $FORCE_FLAG 실행..." >> "$RUN_LOG"
-  "$VIS" reindex $FORCE_FLAG >> "$RUN_LOG" 2>&1
+  # Hold a sleep assertion for the lifetime of reindex. launchd starts this job during a
+  # DarkWake; without the assertion the Mac returns to sleep within seconds and reindex only
+  # advances in short DarkWake windows (2026-10-06: 6h21m wall clock for ~15min of CPU time).
+  # -i: prevent idle sleep, -s: prevent system sleep while on AC power.
+  "$CAFFEINATE" -i -s "$VIS" reindex $FORCE_FLAG >> "$RUN_LOG" 2>&1
   rc=$?
   echo "[$(ts)] reindex 종료코드: $rc" >> "$RUN_LOG"
 fi
