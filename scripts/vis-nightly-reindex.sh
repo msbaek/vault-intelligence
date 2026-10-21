@@ -221,7 +221,7 @@ msg="모드=$mode_ko · 문서=$docs · ${DUR}s · 데몬 stop=$stop_ok restart=
 notify "vis reindex $status" "$msg" "$sound"
 notify_slack "*vis reindex $status* ($mode_ko)" "$summary"
 if [[ $failed -eq 1 ]]; then
-  notify_things "vis 야간 재색인 실패 확인 ($(date +%Y-%m-%d))" "$summary"$'\n\n'"로그: $RUN_LOG"
+  notify_things "vis 야간 재색인 실패 확인 ($(date +%Y-%m-%d))" "$summary"
   exit 1
 fi
 
