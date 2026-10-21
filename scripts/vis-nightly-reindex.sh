@@ -17,13 +17,17 @@ set -uo pipefail
 
 # --- 실행 파일 경로 (launchd 환경 대비) ---
 export PATH="/Users/msbaek/.local/bin:/Users/msbaek/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-VIS="/Users/msbaek/.local/bin/vis"
-VISD="/Users/msbaek/bin/visd"
-NOTIFIER="/opt/homebrew/bin/terminal-notifier"
+# VIS_REINDEX_* overrides exist for tests (tests/test_nightly_reindex.py) so they never
+# touch the real daemon, reindex, Slack, or Things.
+VIS="${VIS_REINDEX_VIS:-/Users/msbaek/.local/bin/vis}"
+VISD="${VIS_REINDEX_VISD:-/Users/msbaek/bin/visd}"
+NOTIFIER="${VIS_REINDEX_NOTIFIER:-/opt/homebrew/bin/terminal-notifier}"
+OPEN="${VIS_REINDEX_OPEN:-/usr/bin/open}"
 CAFFEINATE="/usr/bin/caffeinate"
-HEALTH_URL="http://localhost:8741/health"
+HEALTH_URL="${VIS_REINDEX_HEALTH_URL:-http://localhost:8741/health}"
+HEALTH_WAIT_SEC="${VIS_REINDEX_HEALTH_WAIT_SEC:-30}"
 
-LOG_DIR="$HOME/.claude/logs/vis-reindex"
+LOG_DIR="${VIS_REINDEX_LOG_DIR:-$HOME/.claude/logs/vis-reindex}"
 LATEST="$LOG_DIR/latest.txt"
 LOCK_DIR="$LOG_DIR/.lock"
 mkdir -p "$LOG_DIR"
@@ -31,7 +35,7 @@ mkdir -p "$LOG_DIR"
 # Slack 자격증명 (git 미추적, 머신 로컬, chmod 600). 없으면 Slack 알림 skip.
 #   SLACK_WEBHOOK_URL="https://hooks.slack.com/services/..."   (권장, 채널 게시)
 #   또는 SLACK_BOT_TOKEN="xoxb-..." + SLACK_CHANNEL="U0..또는 #채널"  (DM/채널)
-SLACK_CONF="$HOME/.config/vis-reindex/slack.conf"
+SLACK_CONF="${VIS_REINDEX_SLACK_CONF:-$HOME/.config/vis-reindex/slack.conf}"
 
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 STAMP="$(date '+%Y-%m-%d-%H%M')"
@@ -82,6 +86,20 @@ notify_slack() {  # $1=제목줄 $2=본문(요약)
   fi
 }
 
+# --- Things 알람 todo (실패를 아침에 놓치지 않도록) ---
+# 리마인더: 09시 전이면 오늘 09:00, 이후면 10분 뒤. things:///add는 auth-token 불필요.
+notify_things() {  # $1=제목 $2=메모
+  local when
+  if (( 10#$(date +%H) < 9 )); then
+    when="$(date +%Y-%m-%d)@09:00"
+  else
+    when="$(date -v+10M +%Y-%m-%d@%H:%M)"
+  fi
+  local url
+  url="things:///add?title=$(jq -rn --arg v "$1" '$v|@uri')&notes=$(jq -rn --arg v "$2" '$v|@uri')&when=$(jq -rn --arg v "$when" '$v|@uri')"
+  "$OPEN" -g "$url" >/dev/null 2>&1
+}
+
 # --- 중복 실행 방지 lock (mkdir는 원자적) ---
 # stale lock 대비: 이전 실행이 SIGKILL 등으로 죽으면 EXIT trap이 못 돌아 lock이 안 지워짐.
 # → lock 안의 시작 시각이 STALE_SEC(기본 6시간, 실측 최장 full 실행 5.1h + 여유)보다 오래되면 stale로 간주하고 정리 후 진행.
@@ -126,15 +144,19 @@ START=$(date +%s)
 } | tee -a "$RUN_LOG"
 
 # --- 1. 데몬 정지 (reindex와 동시 실행 시 BGE-M3 모델/인덱스 이중 로딩으로 OOM 발생 이력 있음) ---
+stop_ok="skip"
 if [[ "$DRYRUN" != "1" ]]; then
   echo "[$(ts)] visd stop (reindex 중 메모리 이중 사용 방지)..." >> "$RUN_LOG"
-  "$VISD" stop >> "$RUN_LOG" 2>&1
+  if "$VISD" stop >> "$RUN_LOG" 2>&1; then stop_ok="ok"; else stop_ok="fail"; fi
 fi
 
-# --- 2. reindex ---
+# --- 2. reindex (데몬이 정지되지 않았으면 OOM 방지를 위해 건너뜀) ---
 rc=0
 if [[ "$DRYRUN" == "1" ]]; then
   echo "[$(ts)] (dry-run) vis reindex $FORCE_FLAG 생략" | tee -a "$RUN_LOG"
+elif [[ "$stop_ok" == "fail" ]]; then
+  echo "[$(ts)] ❌ visd stop 실패 — 데몬이 실행 중이므로 reindex 건너뜀" | tee -a "$RUN_LOG"
+  rc=1
 else
   echo "[$(ts)] vis reindex $FORCE_FLAG 실행..." >> "$RUN_LOG"
   # Hold a sleep assertion for the lifetime of reindex. launchd starts this job during a
@@ -147,12 +169,14 @@ else
 fi
 
 # --- 3. 데몬 재시작 (reindex 성공/실패 무관 — 1단계에서 정지시켰으므로 항상 복구) ---
+# start가 아니라 restart: reindex 도중 스킬이 데몬을 자동 기동했으면 그 데몬은
+# 갱신 전 인덱스를 들고 있으므로 다시 띄운다. 데몬이 없으면 restart = start.
 restart_ok="skip"
-if [[ "$DRYRUN" != "1" ]]; then
-  echo "[$(ts)] visd start..." >> "$RUN_LOG"
-  if "$VISD" start >> "$RUN_LOG" 2>&1; then restart_ok="ok"; else restart_ok="fail"; fi
-  # 인덱싱 완료(indexed=true) 대기 (최대 30s)
-  for _ in $(seq 1 30); do
+if [[ "$DRYRUN" != "1" && "$stop_ok" == "ok" ]]; then
+  echo "[$(ts)] visd restart..." >> "$RUN_LOG"
+  if "$VISD" restart >> "$RUN_LOG" 2>&1; then restart_ok="ok"; else restart_ok="fail"; fi
+  # 인덱싱 완료(indexed=true) 대기 (기본 최대 30s)
+  for _ in $(seq 1 "$HEALTH_WAIT_SEC"); do
     h=$(curl -sf "$HEALTH_URL" 2>/dev/null)
     [[ -n "$h" && "$(echo "$h" | jq -r '.indexed // false' 2>/dev/null)" == "true" ]] && break
     sleep 1
@@ -170,7 +194,9 @@ fi
 END=$(date +%s); DUR=$((END - START))
 
 # --- 4. 요약 + 알림 ---
-if [[ $rc -eq 0 && "$restart_ok" != "fail" ]]; then
+failed=0
+if [[ $rc -ne 0 || "$stop_ok" == "fail" || "$restart_ok" == "fail" ]]; then failed=1; fi
+if [[ $failed -eq 0 ]]; then
   status="✅ 성공"; sound=""
 else
   status="⚠️ 실패"; sound="Basso"
@@ -183,7 +209,7 @@ summary=$(cat <<EOF
 모드    : $mode ($mode_ko)$([ "$DRYRUN" = 1 ] && echo "  [dry-run]")
 소요    : ${DUR}s
 문서수  : $docs (indexed=$indexed)
-데몬    : restart=$restart_ok
+데몬    : stop=$stop_ok restart=$restart_ok
 reindex exit: $rc
 로그    : $RUN_LOG
 EOF
@@ -191,8 +217,12 @@ EOF
 echo "$summary" | tee "$LATEST" >> "$RUN_LOG"
 echo "$summary"
 
-msg="모드=$mode_ko · 문서=$docs · ${DUR}s · 데몬=$restart_ok"
+msg="모드=$mode_ko · 문서=$docs · ${DUR}s · 데몬 stop=$stop_ok restart=$restart_ok"
 notify "vis reindex $status" "$msg" "$sound"
 notify_slack "*vis reindex $status* ($mode_ko)" "$summary"
+if [[ $failed -eq 1 ]]; then
+  notify_things "vis 야간 재색인 실패 확인 ($(date +%Y-%m-%d))" "$summary"$'\n\n'"로그: $RUN_LOG"
+  exit 1
+fi
 
-exit $rc
+exit 0
