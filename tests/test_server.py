@@ -99,6 +99,10 @@ vault:
     return data_dir
 
 
+# Real Document.path is absolute (vault_path joined), so mock documents mirror that
+MOCK_VAULT = "/vault"
+
+
 @pytest.fixture
 def mock_engine():
     """Create a mock search engine for testing"""
@@ -109,7 +113,7 @@ def mock_engine():
     # Create mock documents
     mock_docs = [
         Document(
-            path="test_doc1.md",
+            path=f"{MOCK_VAULT}/test_doc1.md",
             title="Test Document 1",
             content="Python programming content",
             tags=["test", "python"],
@@ -121,7 +125,7 @@ def mock_engine():
             file_hash="hash1"
         ),
         Document(
-            path="test_doc2.md",
+            path=f"{MOCK_VAULT}/test_doc2.md",
             title="Test Document 2",
             content="JavaScript web development",
             tags=["test", "javascript"],
@@ -137,6 +141,7 @@ def mock_engine():
     # Create mock engine
     engine = Mock()
     engine.documents = mock_docs
+    engine.vault_path = Path(MOCK_VAULT)
     engine.indexed = True
 
     # Mock build_index to return success
@@ -429,16 +434,24 @@ def test_search_endpoint_include_invalid_returns_422(client):
 
 
 def test_get_document_returns_full_content(client):
-    """GET /document?path=...로 본문/title 반환."""
+    """GET /document?path=<vault-relative>로 본문/title 반환."""
     response = client.get("/document", params={"path": "test_doc1.md"})
 
     assert response.status_code == 200
     body = response.json()
-    assert body["path"] == "test_doc1.md"
+    assert body["path"] == "/vault/test_doc1.md"
     assert body["title"] == "Test Document 1"
     assert "Python" in body["content"]
     assert isinstance(body["frontmatter"], dict)
     assert "test" in body["tags"]
+
+
+def test_get_document_accepts_absolute_path_from_search_results(client):
+    """검색 결과의 절대 경로를 그대로 넘겨도 찾는다."""
+    response = client.get("/document", params={"path": "/vault/test_doc2.md"})
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Test Document 2"
 
 
 def test_get_document_not_found(client):
@@ -467,13 +480,13 @@ def test_get_document_batch_returns_multiple(client):
     """POST /document/batch — 다중 path를 한 번에 가져온다."""
     response = client.post(
         "/document/batch",
-        json={"paths": ["test_doc1.md", "test_doc2.md"]},
+        json={"paths": ["test_doc1.md", "/vault/test_doc2.md"]},
     )
 
     assert response.status_code == 200
     body = response.json()
     assert len(body["documents"]) == 2
-    assert {d["path"] for d in body["documents"]} == {"test_doc1.md", "test_doc2.md"}
+    assert {d["path"] for d in body["documents"]} == {"/vault/test_doc1.md", "/vault/test_doc2.md"}
     assert body["not_found"] == []
 
 
@@ -487,7 +500,7 @@ def test_get_document_batch_partial_not_found(client):
     assert response.status_code == 200
     body = response.json()
     assert len(body["documents"]) == 1
-    assert body["documents"][0]["path"] == "test_doc1.md"
+    assert body["documents"][0]["path"] == "/vault/test_doc1.md"
     assert body["not_found"] == ["missing.md"]
 
 

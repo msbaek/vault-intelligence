@@ -45,6 +45,13 @@ def _document_count() -> int:
     return len(engine.documents) if engine and hasattr(engine, 'documents') else 0
 
 
+def _resolve_document_path(engine: AdvancedSearchEngine, path: str) -> str:
+    """Map a vault-relative path to Document.path (absolute); absolute paths pass through"""
+    if os.path.isabs(path):
+        return path
+    return str(engine.vault_path / path)
+
+
 # Pydantic models
 class SearchResultResponse(BaseModel):
     """Single search result. snippet/match_type은 include=index 모드에서 생략됨."""
@@ -328,7 +335,8 @@ def create_app() -> FastAPI:
         if engine is None:
             raise HTTPException(status_code=503, detail="Search engine not initialized")
 
-        doc = next((d for d in engine.documents if d.path == path), None)
+        target = _resolve_document_path(engine, path)
+        doc = next((d for d in engine.documents if d.path == target), None)
         if doc is None:
             raise HTTPException(status_code=404, detail=f"Document not found: {path}")
 
@@ -356,7 +364,7 @@ def create_app() -> FastAPI:
         not_found: List[str] = []
 
         for p in request.paths:
-            doc = by_path.get(p)
+            doc = by_path.get(_resolve_document_path(engine, p))
             if doc is None:
                 not_found.append(p)
                 continue
