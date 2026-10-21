@@ -4,12 +4,16 @@
 # 동작:
 #   - 평일: `vis reindex`      (증분, 캐시 기반)
 #   - 일요일: `vis reindex --force` (전체 재구축)
-#   - reindex 성공 시 `visd restart` 로 데몬 인메모리 인덱스 갱신
-#   - 실행 결과를 로그 + terminal-notifier 알림으로 보고
+#   - `visd stop` → reindex → `visd restart` 로 데몬 인메모리 인덱스 갱신
+#   - `visd stop` 실패 시 reindex 건너뜀 (데몬과 모델 이중 로딩 → OOM 방지)
+#   - 실행 결과를 로그 + terminal-notifier + Slack으로 보고
+#   - 실패 시 exit 1 + Things 알람 todo (09시 전이면 당일 09:00 리마인더)
 #
 # 옵션(테스트용):
 #   VIS_REINDEX_MODE=full|incremental   요일 판별 대신 모드 강제
 #   --dry-run (또는 VIS_REINDEX_DRYRUN=1) reindex/restart 생략, 알림·요약만 검증
+#   VIS_REINDEX_{VIS,VISD,NOTIFIER,OPEN,HEALTH_URL,HEALTH_WAIT_SEC,LOG_DIR,SLACK_CONF}
+#                                       명령·경로 교체 (tests/test_nightly_reindex.py)
 #
 # launchd는 최소 PATH로 실행되므로 절대경로 + 명시적 PATH 사용.
 

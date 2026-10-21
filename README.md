@@ -208,9 +208,10 @@ vis reindex --force            # 강제 전체 재인덱싱
 
 스크립트가 자동으로 처리하는 것:
 
-- **데몬 정지 후 재색인** — visd와 동시 실행 시 BGE-M3 모델이 이중 로딩돼 OOM이 발생한 이력이 있어, `visd stop` → reindex → `visd start` 순으로 돕니다.
+- **데몬 정지 후 재색인** — visd와 동시 실행 시 BGE-M3 모델이 이중 로딩돼 OOM이 발생한 이력이 있어, `visd stop` → reindex → `visd restart` 순으로 돕니다. `visd stop`이 실패하면(데몬이 15초 안에 종료되지 않음) reindex를 건너뛰고 실패로 보고합니다. 재색인 뒤 `start`가 아니라 `restart`를 호출하므로, 재색인 도중 스킬이 데몬을 자동 기동했더라도 새 인덱스를 다시 읽습니다.
 - **중복 실행 방지** — `mkdir` 기반 원자적 lock. 이전 실행이 비정상 종료돼 lock이 남으면 6시간(`VIS_REINDEX_LOCK_STALE_SEC`) 경과 시 stale로 간주하고 정리합니다.
 - **결과 알림** — terminal-notifier(없으면 osascript) + Slack.
+- **실패 알림** — exit 1을 반환하고 Things에 리마인더가 설정된 todo("vis 야간 재색인 실패 확인")를 추가합니다. 리마인더는 09시 전이면 당일 09:00, 이후면 10분 뒤입니다.
 
 ### 등록
 
