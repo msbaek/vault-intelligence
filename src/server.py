@@ -10,6 +10,7 @@ import os
 import sys
 import logging
 import signal
+import socket
 from pathlib import Path
 from typing import Dict, List, Literal, Optional
 from contextlib import asynccontextmanager
@@ -384,13 +385,22 @@ def _write_pid_file(pid: int):
 
 
 def _remove_pid_file():
-    """Remove PID file"""
+    """Remove PID file only if it records this process (another daemon may own it)"""
     try:
-        if PID_FILE.exists():
+        if PID_FILE.exists() and PID_FILE.read_text().strip() == str(os.getpid()):
             PID_FILE.unlink()
             logger.info(f"PID file removed: {PID_FILE}")
     except Exception as e:
         logger.error(f"Failed to remove PID file: {e}")
+
+
+def _port_in_use(host: str, port: int) -> bool:
+    """Return True if a server already accepts connections on host:port"""
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
 
 
 def _handle_shutdown(signum, frame):
@@ -407,6 +417,11 @@ def run_server(host: str = "127.0.0.1", port: int = DEFAULT_PORT):
         host: Host to bind to
         port: Port to bind to
     """
+    # Exit before touching the PID file or loading the model if a daemon already runs
+    if _port_in_use(host, port):
+        logger.error(f"Port {port} is already in use (daemon already running?) — exiting")
+        sys.exit(1)
+
     # Set up signal handlers
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGTERM, _handle_shutdown)
