@@ -71,22 +71,36 @@ notify() {  # $1=title $2=message $3=sound(optional)
 }
 
 # --- Slack 전송 (webhook 우선, 없으면 bot token) ---
+# 결과는 SLACK_RESULT에 남긴다 (ok/fail/skip) — 요약 뒤 "Slack   :" 줄로 기록,
+# check-nightly-reindex.sh가 아침에 판정
+SLACK_RESULT="skip (slack.conf 없음)"
 notify_slack() {  # $1=제목줄 $2=본문(요약)
   [[ -f "$SLACK_CONF" ]] || return 0
   # shellcheck disable=SC1090
   source "$SLACK_CONF"
-  local text
+  local text code resp
   text="$1"$'\n'"\`\`\`"$'\n'"$2"$'\n'"\`\`\`"
   if [[ -n "${SLACK_WEBHOOK_URL:-}" ]]; then
-    curl -sf -X POST -H 'Content-type: application/json' \
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
+      -H 'Content-type: application/json' \
       --data "$(jq -n --arg t "$text" '{text:$t}')" \
-      "$SLACK_WEBHOOK_URL" >/dev/null 2>&1
+      "$SLACK_WEBHOOK_URL" 2>/dev/null)
+    if [[ "$code" == 200 ]]; then SLACK_RESULT="ok (http=$code)"; else SLACK_RESULT="fail (http=$code)"; fi
   elif [[ -n "${SLACK_BOT_TOKEN:-}" && -n "${SLACK_CHANNEL:-}" ]]; then
-    curl -sf -X POST https://slack.com/api/chat.postMessage \
+    # chat.postMessage returns HTTP 200 with {"ok":false,"error":...} on API errors
+    resp=$(curl -s -w $'\n%{http_code}' --max-time 10 -X POST https://slack.com/api/chat.postMessage \
       -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
       -H 'Content-type: application/json; charset=utf-8' \
       --data "$(jq -n --arg c "$SLACK_CHANNEL" --arg t "$text" '{channel:$c,text:$t}')" \
-      >/dev/null 2>&1
+      2>/dev/null)
+    code="${resp##*$'\n'}"
+    if [[ "$code" == 200 ]] && jq -e '.ok' <<<"${resp%$'\n'*}" >/dev/null 2>&1; then
+      SLACK_RESULT="ok (http=$code)"
+    else
+      SLACK_RESULT="fail (http=$code, error=$(jq -r '.error // "?"' <<<"${resp%$'\n'*}" 2>/dev/null))"
+    fi
+  else
+    SLACK_RESULT="skip (slack.conf에 자격증명 없음)"
   fi
 }
 
@@ -224,6 +238,9 @@ echo "$summary"
 msg="모드=$mode_ko · 문서=$docs · ${DUR}s · 데몬 stop=$stop_ok restart=$restart_ok"
 notify "vis reindex $status" "$msg" "$sound"
 notify_slack "*vis reindex $status* ($mode_ko)" "$summary"
+slack_line="Slack   : $SLACK_RESULT"
+echo "$slack_line" | tee -a "$LATEST" >> "$RUN_LOG"
+echo "$slack_line"
 if [[ $failed -eq 1 ]]; then
   notify_things "vis 야간 재색인 실패 확인 ($(date +%Y-%m-%d))" "$summary"
   exit 1

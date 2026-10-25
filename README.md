@@ -260,8 +260,10 @@ VIS_REINDEX_MODE=incremental scripts/vis-nightly-reindex.sh --dry-run
 
 ### Slack 알림 (선택)
 
-`~/.config/vis-reindex/slack.conf`가 있으면 실행 결과를 Slack에 보냅니다. 없으면 조용히 건너뛰므로,
-알림이 안 오면 이 파일부터 확인하세요. **git에 커밋하지 마세요** (`chmod 600` 권장).
+`~/.config/vis-reindex/slack.conf`가 있으면 실행 결과를 Slack에 보냅니다. **git에 커밋하지 마세요** (`chmod 600` 권장).
+
+전송 결과는 실행 로그와 `latest.txt`의 `Slack   :` 줄에 남습니다 — `ok (http=200)`, `fail (http=…)`,
+`skip (…)`. `scripts/check-nightly-reindex.sh`는 `fail`을 ❌, `skip`을 ⚠️로 판정하므로 Slack을 직접 열어 볼 필요가 없습니다.
 
 ```bash
 # webhook 방식 (권장)

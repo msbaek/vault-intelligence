@@ -132,3 +132,35 @@ def test_missing_log_for_today_fails(run_check):
 
     assert result.returncode == 1
     assert "로그" in result.stdout
+
+
+def _ok_log(slack_line):
+    log = _log(
+        "visd stopped (PID: 14760)",
+        f"[2026-10-23 01:01:30] visd restart...\nvisd started (PID: {os.getpid()}, docs: 0)",
+        "✅ 성공",
+        "데몬    : stop=ok restart=ok",
+    )
+    return log + (slack_line + "\n" if slack_line else "")
+
+
+def test_slack_delivered_passes(run_check, fake_daemon):
+    result = run_check(_ok_log("Slack   : ok (http=200)"), port=fake_daemon)
+
+    assert result.returncode == 0, result.stdout
+    assert "✅ Slack 전송: ok (http=200)" in result.stdout
+
+
+def test_slack_delivery_failure_fails(run_check, fake_daemon):
+    result = run_check(_ok_log("Slack   : fail (http=404)"), port=fake_daemon)
+
+    assert result.returncode == 1
+    assert "http=404" in result.stdout
+
+
+def test_slack_skip_or_missing_line_only_warns(run_check, fake_daemon):
+    for slack_line in ("Slack   : skip (slack.conf 없음)", None):
+        result = run_check(_ok_log(slack_line), port=fake_daemon)
+
+        assert result.returncode == 0, result.stdout
+        assert "⚠️  Slack" in result.stdout

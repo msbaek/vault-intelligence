@@ -94,4 +94,17 @@ else
   warn "문서 수 차이: 재색인 $indexed, 데몬 $served — 01시 이후 노트 변경 또는 재시작"
 fi
 
+# 6. Slack 전송 (줄이 없으면 전송 결과 기록 전 스크립트로 실행된 것)
+slack_line=$(grep -m1 '^Slack *:' "$log")
+slack_state="${slack_line#*: }"
+if [[ "$slack_state" == ok* ]]; then
+  ok "Slack 전송: $slack_state"
+elif [[ "$slack_state" == fail* ]]; then
+  bad "Slack 전송 실패: $slack_state — slack.conf의 webhook 확인"
+elif [[ "$slack_state" == skip* ]]; then
+  warn "Slack 전송 안 함: $slack_state"
+else
+  warn "Slack 결과 줄 없음 (전송 결과 기록 전 스크립트로 실행됨)"
+fi
+
 verdict "$log"
