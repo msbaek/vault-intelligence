@@ -1,6 +1,7 @@
 """Persistent history of /vis search queries with semantic similarity lookup."""
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -68,8 +69,15 @@ class QueryHistoryStore:
         with self._connect() as conn:
             conn.execute(_SCHEMA)
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(str(self.db_path))
+    @contextmanager
+    def _connect(self):
+        """Yield a connection that commits/rolls back and is always closed."""
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _embed(self, text: str) -> bytes:
         """Encode text and L2-normalize so that dot product equals cosine."""

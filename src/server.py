@@ -20,6 +20,10 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from .features.query_history import (
+    DEFAULT_MIN_SCORE, HistoryEntry, QueryHistoryStore, SimilarGroup,
+)
+
 from .features.advanced_search import AdvancedSearchEngine, SearchResult, normalize_search_method
 from .core.vault_processor import Document
 from .constants import DEFAULT_PORT, PID_FILE
@@ -32,6 +36,7 @@ _state: Dict = {
     "engine": None,
     "config": None,
     "initializing": False,
+    "history": None,
 }
 
 
@@ -69,6 +74,43 @@ class SearchResponse(BaseModel):
     query: str
     search_method: str
     total: int
+    history_id: Optional[int] = None
+
+
+class HistoryEntryResponse(BaseModel):
+    """One recorded query (embeddings are never exposed)."""
+    id: int
+    created_at: str
+    query: str
+    request: Optional[str] = None
+    search_method: str
+    rerank: bool
+    results: List[dict]
+    group_id: Optional[str] = None
+    note_path: Optional[str] = None
+
+
+class HistoryListResponse(BaseModel):
+    entries: List[HistoryEntryResponse]
+
+
+class SimilarGroupResponse(BaseModel):
+    group_id: str
+    score: float
+    note_path: Optional[str] = None
+    entries: List[HistoryEntryResponse]
+
+
+class SimilarGroupsResponse(BaseModel):
+    groups: List[SimilarGroupResponse]
+
+
+class LinkNoteRequest(BaseModel):
+    note_path: str
+
+
+class LinkNoteResponse(BaseModel):
+    updated: int
 
 
 class ReindexResponse(BaseModel):
@@ -124,6 +166,33 @@ def _get_config() -> Dict:
     except Exception as e:
         logger.error(f"Failed to load config: {e}")
         return {}
+
+
+def _history_encoder(text: str):
+    """Encode via the BGE-M3 engine looked up at call time (engine may start late)."""
+    engine = _state["engine"]
+    if engine is None:
+        raise RuntimeError("Search engine not initialized")
+    return engine.engine.encode_text(text)
+
+
+def _init_history() -> QueryHistoryStore:
+    """Create the history store; independent of engine initialization."""
+    data_dir = os.environ.get('VIS_DATA_DIR', str(Path.home() / 'git/vault-intelligence'))
+    return QueryHistoryStore(Path(data_dir) / 'cache' / 'vis_history.db', _history_encoder)
+
+
+def _entry_to_response(e: HistoryEntry) -> HistoryEntryResponse:
+    return HistoryEntryResponse(
+        id=e.id, created_at=e.created_at, query=e.query, request=e.request,
+        search_method=e.search_method, rerank=e.rerank, results=e.results,
+        group_id=e.group_id, note_path=e.note_path)
+
+
+def _group_to_response(g: SimilarGroup) -> SimilarGroupResponse:
+    return SimilarGroupResponse(
+        group_id=g.group_id, score=g.score, note_path=g.note_path,
+        entries=[_entry_to_response(e) for e in g.entries])
 
 
 def _init_engine() -> AdvancedSearchEngine:
@@ -201,6 +270,10 @@ async def lifespan(app: FastAPI):
 
     config = _get_config()
     _state["config"] = config
+    try:
+        _state["history"] = _init_history()
+    except Exception as e:
+        logger.error(f"Failed to initialize query history: {e}")
 
     # Start index building in background — health endpoint available immediately
     task = asyncio.create_task(_build_index_background())
@@ -212,6 +285,7 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Vault Intelligence Server...")
     _state["engine"] = None
     _state["config"] = None
+    _state["history"] = None
 
 
 def create_app() -> FastAPI:
@@ -250,6 +324,9 @@ def create_app() -> FastAPI:
             "full",
             description="Response depth: 'full'(snippet 포함) or 'index'(path/score/title/rank만)",
         ),
+        record: bool = Query(False, description="Record this query in the history"),
+        request: Optional[str] = Query(None, description="Original user request (recorded with the query)"),
+        group_id: Optional[str] = Query(None, description="Group id shared by related queries"),
     ):
         """Search endpoint"""
         if not _is_indexed():
@@ -289,11 +366,27 @@ def create_app() -> FastAPI:
                 for i, r in enumerate(results)
             ]
 
+            history_id: Optional[int] = None
+            store: Optional[QueryHistoryStore] = _state["history"]
+            if record and store is not None:
+                try:
+                    history_id = store.record(
+                        query=query,
+                        results=[r.model_dump(exclude_none=True) for r in response_results],
+                        search_method=search_method,
+                        rerank=rerank,
+                        request=request,
+                        group_id=group_id,
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to record query history: {e}")
+
             return SearchResponse(
                 results=response_results,
                 query=query,
                 search_method=search_method,
-                total=len(response_results)
+                total=len(response_results),
+                history_id=history_id,
             )
 
         except HTTPException:
@@ -302,6 +395,45 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.error(f"Search failed: {e}")
             raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+
+    def _require_history() -> QueryHistoryStore:
+        store = _state["history"]
+        if store is None:
+            raise HTTPException(status_code=503, detail="Query history not initialized")
+        return store
+
+    @app.get("/history", response_model=HistoryListResponse)
+    async def history_list(limit: int = Query(20, ge=1), offset: int = Query(0, ge=0)):
+        """List recorded queries, newest first (works without the engine)."""
+        store = _require_history()
+        return HistoryListResponse(
+            entries=[_entry_to_response(e) for e in store.list(limit=limit, offset=offset)])
+
+    @app.get("/history/similar", response_model=SimilarGroupsResponse)
+    async def history_similar(
+        query: str = Query(..., description="Text to compare with past queries"),
+        top_k: int = Query(3, ge=1),
+        min_score: float = Query(DEFAULT_MIN_SCORE),
+    ):
+        """Find past query groups semantically similar to the text."""
+        store = _require_history()
+        if _state["engine"] is None:
+            raise HTTPException(status_code=503, detail="Search engine not initialized")
+        try:
+            groups = store.similar(query, top_k=top_k, min_score=min_score)
+        except Exception as e:
+            logger.error(f"History similarity failed: {e}")
+            raise HTTPException(status_code=500, detail=f"History similarity failed: {str(e)}")
+        return SimilarGroupsResponse(groups=[_group_to_response(g) for g in groups])
+
+    @app.post("/history/groups/{group_id}/note", response_model=LinkNoteResponse)
+    async def history_link_note(group_id: str, body: LinkNoteRequest):
+        """Attach a note path to every entry of a group."""
+        store = _require_history()
+        updated = store.link_note(group_id, body.note_path)
+        if updated == 0:
+            raise HTTPException(status_code=404, detail=f"Unknown group: {group_id}")
+        return LinkNoteResponse(updated=updated)
 
     @app.post("/reindex", response_model=ReindexResponse)
     async def reindex(force: bool = Query(False, description="Force rebuild index")):
