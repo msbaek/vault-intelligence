@@ -105,3 +105,69 @@ def test_handle_stop_success_calls_stop_server():
     with patch("src.client.VisClient.stop_server") as mock_stop:
         _handle_stop()
         mock_stop.assert_called_once()
+
+
+# --- vis history ---
+
+_ENTRY = {
+    "id": 1, "created_at": "2026-11-29T10:05:33", "query": "TDD 질의",
+    "request": {}, "search_method": "hybrid", "rerank": False,
+    "results": [{"path": "a.md", "title": "A", "score": 0.9, "rank": 1}] * 2,
+    "group_id": "g1", "note_path": "notes/tdd.md",
+}
+_GROUP = {
+    "group_id": "g1", "score": 0.87, "note_path": "notes/tdd.md",
+    "entries": [dict(_ENTRY, results=[
+        {"path": f"r{i}.md", "title": "t", "score": 0.5, "rank": i} for i in range(1, 6)
+    ])],
+}
+
+
+def _run_cli(argv, capsys, fake_client):
+    from src.__main__ import main
+    with patch.object(sys, "argv", ["vis"] + argv), \
+            patch("src.client.VisClient", return_value=fake_client):
+        main()
+    return capsys.readouterr().out
+
+
+def test_history_parser_defaults():
+    from src.__main__ import _build_parser
+    args = _build_parser().parse_args(["history"])
+    assert (args.command, args.limit, args.similar, args.top_k, args.format) == ("history", 20, None, 3, "text")
+
+
+def test_history_text_line_has_query_count_and_note(capsys):
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.list_history.return_value = {"entries": [_ENTRY]}
+    out = _run_cli(["history", "--limit", "5"], capsys, fake)
+    fake.list_history.assert_called_once_with(limit=5)
+    assert "2026-11-29 10:05 | TDD 질의 | 2건 | notes/tdd.md" in out
+
+
+def test_history_text_dash_when_no_note(capsys):
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.list_history.return_value = {"entries": [dict(_ENTRY, note_path=None)]}
+    out = _run_cli(["history"], capsys, fake)
+    assert out.strip().endswith("| 2건 | -")
+
+
+def test_history_similar_text_shows_score_query_top3_and_note(capsys):
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.similar_history.return_value = {"groups": [_GROUP]}
+    out = _run_cli(["history", "--similar", "TDD", "--top-k", "2"], capsys, fake)
+    fake.similar_history.assert_called_once_with("TDD", top_k=2)
+    assert "0.87" in out and "TDD 질의" in out and "notes/tdd.md" in out
+    assert "r1.md" in out and "r3.md" in out and "r4.md" not in out
+
+
+def test_history_json_format_is_parseable(capsys):
+    import json
+    from unittest.mock import MagicMock
+    fake = MagicMock()
+    fake.list_history.return_value = {"entries": [_ENTRY]}
+    out = _run_cli(["history", "--format", "json"], capsys, fake)
+    assert json.loads(out)["entries"][0]["query"] == "TDD 질의"

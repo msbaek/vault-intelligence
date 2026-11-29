@@ -10,7 +10,7 @@ import sys
 import time
 import logging
 import subprocess
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 import httpx
 
@@ -172,6 +172,34 @@ class VisClient:
             response = client.get(f"{self.base_url}/document", params={"path": path})
             response.raise_for_status()
             return response.json()
+
+    def _get_json(self, path: str, params: Dict, auto_start: bool) -> Dict:
+        if not self.is_server_running():
+            if not auto_start:
+                raise ServerNotRunning("Server is not running.")
+            self._ensure_server()
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(f"{self.base_url}{path}", params=params)
+            response.raise_for_status()
+            return response.json()
+
+    def list_history(self, limit: int = 20, offset: int = 0, auto_start: bool = True) -> Dict:
+        """Recent search history. Returns {"entries": [...]}."""
+        return self._get_json("/history", {"limit": limit, "offset": offset}, auto_start)
+
+    def similar_history(
+        self,
+        query: str,
+        top_k: int = 3,
+        min_score: Optional[float] = None,
+        auto_start: bool = True,
+    ) -> Dict:
+        """Past queries similar to `query`, grouped. Returns {"groups": [...]}."""
+        params: Dict = {"query": query, "top_k": top_k}
+        if min_score is not None:
+            params["min_score"] = min_score
+        return self._get_json("/history/similar", params, auto_start)
 
     def get_documents(self, paths: List[str], auto_start: bool = True) -> Dict:
         """다중 문서 batch fetch.

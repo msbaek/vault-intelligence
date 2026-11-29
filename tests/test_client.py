@@ -354,3 +354,52 @@ class TestVisClient:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestHistoryClient:
+    """list_history / similar_history call the /history endpoints."""
+
+    def _mock(self, mock_client_class, payload):
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = payload
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value.get.return_value = mock_response
+        mock_client_class.return_value = mock_client
+        return mock_client
+
+    @patch('httpx.Client')
+    def test_list_history_passes_limit_and_offset(self, mock_client_class):
+        mock_client = self._mock(mock_client_class, {"entries": []})
+        client = VisClient()
+        with patch.object(client, 'is_server_running', return_value=True):
+            data = client.list_history(limit=5, offset=10)
+        args = mock_client.__enter__.return_value.get.call_args
+        assert args[0][0].endswith("/history")
+        assert args[1]["params"] == {"limit": 5, "offset": 10}
+        assert data == {"entries": []}
+
+    @patch('httpx.Client')
+    def test_similar_history_omits_min_score_when_none(self, mock_client_class):
+        mock_client = self._mock(mock_client_class, {"groups": []})
+        client = VisClient()
+        with patch.object(client, 'is_server_running', return_value=True):
+            client.similar_history("한글 질의", top_k=2)
+        args = mock_client.__enter__.return_value.get.call_args
+        assert args[0][0].endswith("/history/similar")
+        assert args[1]["params"] == {"query": "한글 질의", "top_k": 2}
+
+    @patch('httpx.Client')
+    def test_similar_history_passes_min_score(self, mock_client_class):
+        mock_client = self._mock(mock_client_class, {"groups": []})
+        client = VisClient()
+        with patch.object(client, 'is_server_running', return_value=True):
+            client.similar_history("q", min_score=0.5)
+        params = mock_client.__enter__.return_value.get.call_args[1]["params"]
+        assert params["min_score"] == 0.5
+
+    def test_list_history_raises_when_server_down_and_no_auto_start(self):
+        client = VisClient()
+        with patch.object(client, 'is_server_running', return_value=False):
+            with pytest.raises(ServerNotRunning):
+                client.list_history(auto_start=False)

@@ -2031,6 +2031,13 @@ def _build_parser() -> "argparse.ArgumentParser":
         help="출력 포맷 (기본: markdown)",
     )
 
+    # --- history ---
+    p = subparsers.add_parser("history", help="검색 질의 이력 조회 / 유사 질의 검색")
+    p.add_argument("--limit", type=int, default=20, help="최근 N건 (기본 20)")
+    p.add_argument("--similar", default=None, help="이 텍스트와 유사한 과거 질의 검색")
+    p.add_argument("--top-k", type=int, default=3, help="--similar 그룹 수 (기본 3)")
+    p.add_argument("--format", choices=["text", "json"], default="text", help="출력 포맷 (기본: text)")
+
     # --- collect ---
     p = subparsers.add_parser("collect", help="주제별 문서 수집")
     p.add_argument("topic", help="수집할 주제")
@@ -2250,6 +2257,36 @@ def main():
                 if include == "full" and r.get('snippet'):
                     print(f"   {r['snippet'][:150]}")
             print("\n✅ 검색 완료!")
+            return
+        except Exception as e:
+            print(f"❌ 오류: {e}")
+            sys.exit(1)
+
+    if args.command == "history":
+        from src.client import VisClient
+        import json as _json
+
+        client = VisClient()
+        try:
+            if args.similar is not None:
+                data = client.similar_history(args.similar, top_k=args.top_k)
+            else:
+                data = client.list_history(limit=args.limit)
+
+            if args.format == "json":
+                print(_json.dumps(data, ensure_ascii=False, indent=2))
+            elif args.similar is not None:
+                for g in data.get("groups", []):
+                    entries = g.get("entries", [])
+                    query = entries[0]["query"] if entries else "-"
+                    print(f"[{g['score']:.2f}] {query} | {g.get('note_path') or '-'}")
+                    if entries:
+                        for r in entries[0].get("results", [])[:3]:
+                            print(f"    {r['path']}")
+            else:
+                for e in data.get("entries", []):
+                    ts = e["created_at"][:16].replace("T", " ")
+                    print(f"{ts} | {e['query']} | {len(e.get('results', []))}건 | {e.get('note_path') or '-'}")
             return
         except Exception as e:
             print(f"❌ 오류: {e}")
