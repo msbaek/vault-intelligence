@@ -1,18 +1,11 @@
 """Tests for the /search record option and /history endpoints."""
-import hashlib
 from unittest.mock import Mock
 
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from src.features.advanced_search import SearchResult
 from src.features.query_history import QueryHistoryStore
-
-
-def _fake_encoder(text: str) -> np.ndarray:
-    seed = int(hashlib.md5(text.encode()).hexdigest()[:8], 16)
-    return np.random.RandomState(seed).rand(16).astype(np.float32)
 
 
 @pytest.fixture
@@ -30,7 +23,7 @@ def env(tmp_path):
     engine.hybrid_search = Mock(return_value=[
         SearchResult(document=doc, similarity_score=0.9, match_type="hybrid",
                      snippet="s", rank=1)])
-    store = QueryHistoryStore(tmp_path / "h.db", _fake_encoder)
+    store = QueryHistoryStore(tmp_path / "h.db")
 
     saved = dict(_state)
     _state["engine"] = engine
@@ -75,14 +68,44 @@ def test_history_lists_recorded_query(env):
     assert "query_emb" not in entries[0]
 
 
-def test_history_similar_returns_groups(env):
-    client, _, _ = env
+def _hits(doc_paths, env_doc):
+    from dataclasses import replace
+    return [SearchResult(document=replace(env_doc, path=p), similarity_score=0.9,
+                         match_type="hybrid", snippet="s", rank=i + 1)
+            for i, p in enumerate(doc_paths)]
+
+
+def _set_hits(env, paths):
+    client, store, state = env
+    engine = state["engine"]
+    doc = engine.documents[0]
+    engine.hybrid_search = Mock(return_value=_hits(paths, doc))
+    return engine
+
+
+def test_history_similar_returns_group_with_overlap_score(env):
+    client, store, _ = env
+    _set_hits(env, ["/vault/a.md", "/vault/b.md", "/vault/c.md"])
     client.get("/search", params={"query": "tdd", "record": True})
-    groups = client.get("/history/similar",
-                        params={"query": "tdd", "min_score": 0.5}).json()["groups"]
+    engine = _set_hits(env, ["/vault/a.md", "/vault/b.md", "/vault/z.md"])
+    engine.hybrid_search.reset_mock()
+    groups = client.get("/history/similar", params={"query": "tdd 리듬"}).json()["groups"]
     assert len(groups) == 1
     assert groups[0]["entries"][0]["query"] == "tdd"
-    assert groups[0]["group_id"] and groups[0]["score"] > 0.99
+    assert groups[0]["score"] == 2
+    engine.hybrid_search.assert_called_once()
+    assert engine.hybrid_search.call_args.kwargs.get("top_k") == 10
+    assert len(store.list()) == 1  # similar lookup does not record
+
+
+def test_history_similar_excludes_below_min_overlap_and_honors_param(env):
+    client, _, _ = env
+    _set_hits(env, ["/vault/a.md", "/vault/b.md"])
+    client.get("/search", params={"query": "tdd", "record": True})
+    _set_hits(env, ["/vault/a.md", "/vault/z.md"])
+    assert client.get("/history/similar", params={"query": "q"}).json()["groups"] == []
+    got = client.get("/history/similar", params={"query": "q", "min_overlap": 1}).json()["groups"]
+    assert len(got) == 1
 
 
 def test_history_similar_503_when_engine_not_ready(env):

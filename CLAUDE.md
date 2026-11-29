@@ -67,7 +67,7 @@ vis search "TDD" --data-dir /custom/path
 ```bash
 vis history                          # 최근 질의 이력 (기본 limit)
 vis history --limit 20
-vis history --similar "TDD 리듬" --top-k 3   # 유사한 과거 질의
+vis history --similar "TDD 리듬" --top-k 3 --min-overlap 2   # 검색 결과(top 10)가 겹치는 과거 질의 (score = 겹친 문서 수)
 vis history --format json            # JSON 출력 (text|json)
 ```
 
@@ -357,7 +357,7 @@ results = client.search(query="TDD", top_k=10, rerank=True)
 | `/reindex` | POST | `force` | 인덱스 재구축 |
 | `/search` (기록) | GET | `record=true`, `request`, `group_id` | 검색을 이력에 기록, 응답에 `history_id` 추가. `record` 기본값은 false이며 `request`·`group_id`는 `record=true`일 때만 적용 |
 | `/history` | GET | `limit`, `offset` | 질의 이력 목록 조회 |
-| `/history/similar` | GET | `query`, `top_k` | 유사한 과거 질의 group 조회 |
+| `/history/similar` | GET | `query`, `top_k`(기본 3), `min_overlap`(기본 2) | hybrid 검색(top_k=10, 기록 안 함)을 실행해 결과 path가 `min_overlap`개 이상 겹치는 과거 group 조회. `score`는 겹친 문서 수 |
 | `/history/groups/{group_id}/note` | POST | body `{"note_path": "..."}` | group에 결론 노트 연결 (미지의 group은 404) |
 
 ### 1. 검색 엔진 (AdvancedSearchEngine)

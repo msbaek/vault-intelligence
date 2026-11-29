@@ -135,6 +135,7 @@ def test_history_parser_defaults():
     from src.__main__ import _build_parser
     args = _build_parser().parse_args(["history"])
     assert (args.command, args.limit, args.similar, args.top_k, args.format) == ("history", 20, None, 3, "text")
+    assert args.min_overlap is None
 
 
 def test_history_text_line_has_query_count_and_note(capsys):
@@ -159,7 +160,7 @@ def test_history_similar_text_shows_score_query_top3_and_note(capsys):
     fake = MagicMock()
     fake.similar_history.return_value = {"groups": [_GROUP]}
     out = _run_cli(["history", "--similar", "TDD", "--top-k", "2"], capsys, fake)
-    fake.similar_history.assert_called_once_with("TDD", top_k=2)
+    fake.similar_history.assert_called_once_with("TDD", top_k=2, min_overlap=None)
     assert "0.87" in out and "TDD 질의" in out and "notes/tdd.md" in out
     assert "r1.md" in out and "r3.md" in out and "r4.md" not in out
 

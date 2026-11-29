@@ -192,13 +192,13 @@ class VisClient:
         self,
         query: str,
         top_k: int = 3,
-        min_score: Optional[float] = None,
+        min_overlap: Optional[int] = None,
         auto_start: bool = True,
     ) -> Dict:
         """Past queries similar to `query`, grouped. Returns {"groups": [...]}."""
         params: Dict = {"query": query, "top_k": top_k}
-        if min_score is not None:
-            params["min_score"] = min_score
+        if min_overlap is not None:
+            params["min_overlap"] = min_overlap
         return self._get_json("/history/similar", params, auto_start)
 
     def get_documents(self, paths: List[str], auto_start: bool = True) -> Dict:

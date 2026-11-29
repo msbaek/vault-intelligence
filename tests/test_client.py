@@ -380,7 +380,7 @@ class TestHistoryClient:
         assert data == {"entries": []}
 
     @patch('httpx.Client')
-    def test_similar_history_omits_min_score_when_none(self, mock_client_class):
+    def test_similar_history_omits_min_overlap_when_none(self, mock_client_class):
         mock_client = self._mock(mock_client_class, {"groups": []})
         client = VisClient()
         with patch.object(client, 'is_server_running', return_value=True):
@@ -390,13 +390,13 @@ class TestHistoryClient:
         assert args[1]["params"] == {"query": "한글 질의", "top_k": 2}
 
     @patch('httpx.Client')
-    def test_similar_history_passes_min_score(self, mock_client_class):
+    def test_similar_history_passes_min_overlap(self, mock_client_class):
         mock_client = self._mock(mock_client_class, {"groups": []})
         client = VisClient()
         with patch.object(client, 'is_server_running', return_value=True):
-            client.similar_history("q", min_score=0.5)
+            client.similar_history("q", min_overlap=3)
         params = mock_client.__enter__.return_value.get.call_args[1]["params"]
-        assert params["min_score"] == 0.5
+        assert params["min_overlap"] == 3
 
     def test_list_history_raises_when_server_down_and_no_auto_start(self):
         client = VisClient()

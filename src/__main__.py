@@ -2034,8 +2034,9 @@ def _build_parser() -> "argparse.ArgumentParser":
     # --- history ---
     p = subparsers.add_parser("history", help="검색 질의 이력 조회 / 유사 질의 검색")
     p.add_argument("--limit", type=int, default=20, help="최근 N건 (기본 20)")
-    p.add_argument("--similar", default=None, help="이 텍스트와 유사한 과거 질의 검색")
+    p.add_argument("--similar", default=None, help="검색 결과가 겹치는 과거 질의 검색")
     p.add_argument("--top-k", type=int, default=3, help="--similar 그룹 수 (기본 3)")
+    p.add_argument("--min-overlap", type=int, default=None, help="--similar 최소 겹침 문서 수 (기본 2)")
     p.add_argument("--format", choices=["text", "json"], default="text", help="출력 포맷 (기본: text)")
 
     # --- collect ---
@@ -2269,7 +2270,7 @@ def main():
         client = VisClient()
         try:
             if args.similar is not None:
-                data = client.similar_history(args.similar, top_k=args.top_k)
+                data = client.similar_history(args.similar, top_k=args.top_k, min_overlap=args.min_overlap)
             else:
                 data = client.list_history(limit=args.limit)
 

@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from .features.query_history import (
-    DEFAULT_MIN_SCORE, HistoryEntry, QueryHistoryStore, SimilarGroup,
+    DEFAULT_MIN_OVERLAP, HistoryEntry, QueryHistoryStore, SimilarGroup,
 )
 
 from .features.advanced_search import AdvancedSearchEngine, SearchResult, normalize_search_method
@@ -168,18 +168,10 @@ def _get_config() -> Dict:
         return {}
 
 
-def _history_encoder(text: str):
-    """Encode via the BGE-M3 engine looked up at call time (engine may start late)."""
-    engine = _state["engine"]
-    if engine is None:
-        raise RuntimeError("Search engine not initialized")
-    return engine.engine.encode_text(text)
-
-
 def _init_history() -> QueryHistoryStore:
     """Create the history store; independent of engine initialization."""
     data_dir = os.environ.get('VIS_DATA_DIR', str(Path.home() / 'git/vault-intelligence'))
-    return QueryHistoryStore(Path(data_dir) / 'cache' / 'vis_history.db', _history_encoder)
+    return QueryHistoryStore(Path(data_dir) / 'cache' / 'vis_history.db')
 
 
 def _entry_to_response(e: HistoryEntry) -> HistoryEntryResponse:
@@ -413,14 +405,18 @@ def create_app() -> FastAPI:
     async def history_similar(
         query: str = Query(..., description="Text to compare with past queries"),
         top_k: int = Query(3, ge=1),
-        min_score: float = Query(DEFAULT_MIN_SCORE),
+        min_overlap: int = Query(DEFAULT_MIN_OVERLAP, ge=1),
     ):
-        """Find past query groups semantically similar to the text."""
+        """Find past query groups whose search results overlap with this query's results."""
         store = _require_history()
-        if _state["engine"] is None:
+        engine = _state["engine"]
+        if engine is None:
             raise HTTPException(status_code=503, detail="Search engine not initialized")
         try:
-            groups = store.similar(query, top_k=top_k, min_score=min_score)
+            hits = engine.hybrid_search(query, top_k=10)
+            paths = [_convert_search_result(r, rank=i + 1, include="index").path
+                     for i, r in enumerate(hits)]
+            groups = store.similar_by_results(paths, top_k=top_k, min_overlap=min_overlap)
         except Exception as e:
             logger.error(f"History similarity failed: {e}")
             raise HTTPException(status_code=500, detail=f"History similarity failed: {str(e)}")

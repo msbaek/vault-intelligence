@@ -1,16 +1,14 @@
-"""Persistent history of /vis search queries with semantic similarity lookup."""
+"""Persistent history of /vis search queries with result-overlap similarity lookup."""
 import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
-import numpy as np
-
-# Calibrated with BGE-M3: paraphrase 0.444, unrelated 0.262 (midpoint ~0.35)
-DEFAULT_MIN_SCORE = 0.35
+# Minimum number of shared result paths for two searches to count as similar
+DEFAULT_MIN_OVERLAP = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS query_history (
@@ -23,7 +21,7 @@ CREATE TABLE IF NOT EXISTS query_history (
     results_json  TEXT NOT NULL,
     group_id      TEXT NOT NULL,
     note_path     TEXT,
-    query_emb     BLOB NOT NULL,
+    query_emb     BLOB,
     request_emb   BLOB
 )
 """
@@ -63,12 +61,25 @@ def _row_to_entry(row) -> HistoryEntry:
 
 
 class QueryHistoryStore:
-    def __init__(self, db_path: Path, encoder: Callable[[str], np.ndarray]):
+    def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
-        self._encoder = encoder
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.execute(_SCHEMA)
+            self._relax_legacy_embedding_columns(conn)
+
+    @staticmethod
+    def _relax_legacy_embedding_columns(conn) -> None:
+        """Rebuild tables created with query_emb NOT NULL so NULL can be stored."""
+        info = {r[1]: r[3] for r in conn.execute("PRAGMA table_info(query_history)")}
+        if not info.get("query_emb"):
+            return
+        conn.execute("ALTER TABLE query_history RENAME TO query_history_old")
+        conn.execute(_SCHEMA)
+        conn.execute(
+            f"INSERT INTO query_history ({_COLUMNS}, query_emb, request_emb) "
+            f"SELECT {_COLUMNS}, query_emb, request_emb FROM query_history_old")
+        conn.execute("DROP TABLE query_history_old")
 
     @contextmanager
     def _connect(self):
@@ -80,28 +91,18 @@ class QueryHistoryStore:
         finally:
             conn.close()
 
-    def _embed(self, text: str) -> bytes:
-        """Encode text and L2-normalize so that dot product equals cosine."""
-        vec = np.asarray(self._encoder(text), dtype=np.float32).ravel()
-        norm = np.linalg.norm(vec)
-        if norm > 0:
-            vec = vec / norm
-        return vec.astype(np.float32).tobytes()
-
     def record(self, query: str, results: List[dict], search_method: str,
                rerank: bool, request: Optional[str] = None,
                group_id: Optional[str] = None) -> int:
-        query_emb = self._embed(query)
-        request_emb = self._embed(request) if request else None
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO query_history (created_at, query, request, "
-                "search_method, rerank, results_json, group_id, query_emb, "
-                "request_emb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "search_method, rerank, results_json, group_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (datetime.now().isoformat(timespec="seconds"), query, request,
                  search_method, int(rerank),
                  json.dumps(results, ensure_ascii=False),
-                 group_id or "", query_emb, request_emb),
+                 group_id or ""),
             )
             row_id = cur.lastrowid
             if not group_id:
@@ -116,30 +117,29 @@ class QueryHistoryStore:
                 "ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
         return [_row_to_entry(r) for r in rows]
 
-    def similar(self, text: str, top_k: int = 3,
-                min_score: float = DEFAULT_MIN_SCORE) -> List[SimilarGroup]:
+    def similar_by_results(self, paths: List[str], top_k: int = 3,
+                           min_overlap: int = DEFAULT_MIN_OVERLAP) -> List[SimilarGroup]:
+        """Groups whose recorded result paths share >= min_overlap paths with the given paths."""
+        probe = set(paths)
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_COLUMNS}, query_emb, request_emb FROM query_history "
-                "ORDER BY id DESC").fetchall()
-        if not rows:
-            return []
-        probe = np.frombuffer(self._embed(text), dtype=np.float32)
+                f"SELECT {_COLUMNS} FROM query_history ORDER BY id DESC").fetchall()
         groups: Dict[str, SimilarGroup] = {}
+        group_paths: Dict[str, Set[str]] = {}
         for row in rows:
-            score = float(probe @ np.frombuffer(row[9], dtype=np.float32))
-            if row[10] is not None:
-                score = max(score, float(probe @ np.frombuffer(row[10], dtype=np.float32)))
-            entry = _row_to_entry(row[:9])
-            g = groups.setdefault(entry.group_id, SimilarGroup(entry.group_id, score))
-            g.score = max(g.score, score)
+            entry = _row_to_entry(row)
+            g = groups.setdefault(entry.group_id, SimilarGroup(entry.group_id, 0.0))
             g.entries.append(entry)
+            group_paths.setdefault(entry.group_id, set()).update(
+                r["path"] for r in entry.results if "path" in r)
             if entry.note_path:
                 g.note_path = entry.note_path
-        ranked = sorted(groups.values(),
-                        key=lambda g: (round(g.score, 6), g.note_path is not None),
+        for gid, g in groups.items():
+            g.score = float(len(probe & group_paths[gid]))
+        ranked = sorted((g for g in groups.values() if g.score >= min_overlap),
+                        key=lambda g: (g.score, g.note_path is not None),
                         reverse=True)
-        return [g for g in ranked if g.score >= min_score][:top_k]
+        return ranked[:top_k]
 
     def link_note(self, group_id: str, note_path: str) -> int:
         with self._connect() as conn:
