@@ -9,7 +9,8 @@ from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
-DEFAULT_MIN_SCORE = 0.75  # calibrated against real data in Task 4
+# Calibrated with BGE-M3: paraphrase 0.444, unrelated 0.262 (midpoint ~0.35)
+DEFAULT_MIN_SCORE = 0.35
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS query_history (
