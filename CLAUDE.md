@@ -63,6 +63,14 @@ vis search "TDD" --output                    # 기본 파일명으로 저장
 vis search "TDD" --data-dir /custom/path
 ```
 
+### 질의 이력 (history)
+```bash
+vis history                          # 최근 질의 이력 (기본 limit)
+vis history --limit 20
+vis history --similar "TDD 리듬" --top-k 3   # 유사한 과거 질의
+vis history --format json            # JSON 출력 (text|json)
+```
+
 ### 기타 주요 명령어
 ```bash
 # 문서 본문 fetch (progressive disclosure layer 3)
@@ -347,6 +355,9 @@ results = client.search(query="TDD", top_k=10, rerank=True)
 | `/health` | GET | - | 서버 상태 (`status`, `document_count`, `indexed`) |
 | `/search` | GET | `query`, `top_k`, `threshold`, `search_method`, `rerank` | 검색 |
 | `/reindex` | POST | `force` | 인덱스 재구축 |
+| `/search` (기록) | GET | `record=true`, `request`, `group_id` | 검색을 이력에 기록, 응답에 `history_id` 추가 |
+| `/history/similar` | GET | `query`, `top_k` | 유사한 과거 질의 group 조회 |
+| `/history/groups/{group_id}/note` | POST | body `{"note_path": "..."}` | group에 결론 노트 연결 (미지의 group은 404) |
 
 ### 1. 검색 엔진 (AdvancedSearchEngine)
 
