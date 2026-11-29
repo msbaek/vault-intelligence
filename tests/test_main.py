@@ -116,7 +116,7 @@ _ENTRY = {
     "group_id": "g1", "note_path": "notes/tdd.md",
 }
 _GROUP = {
-    "group_id": "g1", "score": 0.87, "note_path": "notes/tdd.md",
+    "group_id": "g1", "score": 2.0, "note_path": "notes/tdd.md",
     "entries": [dict(_ENTRY, results=[
         {"path": f"r{i}.md", "title": "t", "score": 0.5, "rank": i} for i in range(1, 6)
     ])],
@@ -161,7 +161,7 @@ def test_history_similar_text_shows_score_query_top3_and_note(capsys):
     fake.similar_history.return_value = {"groups": [_GROUP]}
     out = _run_cli(["history", "--similar", "TDD", "--top-k", "2"], capsys, fake)
     fake.similar_history.assert_called_once_with("TDD", top_k=2, min_overlap=None)
-    assert "0.87" in out and "TDD 질의" in out and "notes/tdd.md" in out
+    assert out.startswith("[2] ") and "2.0" not in out and "TDD 질의" in out and "notes/tdd.md" in out
     assert "r1.md" in out and "r3.md" in out and "r4.md" not in out
 
 

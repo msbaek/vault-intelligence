@@ -2280,7 +2280,7 @@ def main():
                 for g in data.get("groups", []):
                     entries = g.get("entries", [])
                     query = entries[0]["query"] if entries else "-"
-                    print(f"[{g['score']:.2f}] {query} | {g.get('note_path') or '-'}")
+                    print(f"[{g['score']:.0f}] {query} | {g.get('note_path') or '-'}")
                     if entries:
                         for r in entries[0].get("results", [])[:3]:
                             print(f"    {r['path']}")

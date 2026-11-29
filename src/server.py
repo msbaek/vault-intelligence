@@ -409,6 +409,8 @@ def create_app() -> FastAPI:
     ):
         """Find past query groups whose search results overlap with this query's results."""
         store = _require_history()
+        if not _is_indexed():
+            raise HTTPException(status_code=503, detail="Index not built yet")
         engine = _state["engine"]
         if engine is None:
             raise HTTPException(status_code=503, detail="Search engine not initialized")

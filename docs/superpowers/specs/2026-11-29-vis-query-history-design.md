@@ -123,5 +123,5 @@ vis history --format json
 - 근거(실측, BGE-M3): 짧은 질의 간 cosine 유사도가 주제를 구분하지 못한다. 관련 "테스트 주도 개발 리듬" 0.444, 무관 "Spring 트랜잭션 전파" 0.434. 자연어 요청 문장끼리는 무관 요청도 0.641이다.
 - 검색 결과 상위 10개 겹침: 관련 2~3/10, 무관 0/10.
 - 새 판정: `/history/similar?query=`는 서버 내부에서 hybrid 검색(top_k=10, 기록 안 함)을 실행하고, 각 group의 결과 path 합집합과의 겹침 개수를 계산한다. 겹침 ≥ `min_overlap`(기본 2)인 group을 겹침 내림차순(동점이면 결론 노트 보유 우선)으로 top_k 반환한다. 응답 group의 `score`는 겹침 개수다.
-- 임베딩 계산·저장을 제거한다(`encoder` 의존 제거). 기존 `query_emb`/`request_emb` 컬럼은 남기되 NULL로 저장한다(마이그레이션 없음).
+- 임베딩 계산·저장을 제거한다(`encoder` 의존 제거). 기존 `query_emb`/`request_emb` 컬럼은 남기되 NULL로 저장한다. `query_emb`가 NOT NULL로 생성된 기존 DB는 시작 시 테이블을 재생성한다(NOT NULL → nullable, 기존 행 보존). 재생성은 `BEGIN IMMEDIATE` 단일 트랜잭션이며 실패하면 ROLLBACK으로 원본 테이블을 유지한다. 이전 비원자적 재생성으로 `query_history_old`에 남은 행은 시작 시 `query_history`로 병합하고 삭제한다.
 - AC3 대체: "TDD 사이클"(top_k=10 기록) 후 "테스트 주도 개발 리듬"은 반환, "Spring 트랜잭션 전파"와 "벤츠 점화플러그"는 반환하지 않는다.

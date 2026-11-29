@@ -133,3 +133,50 @@ def test_legacy_not_null_schema_is_migrated_and_keeps_rows(tmp_path):
     store = QueryHistoryStore(p)
     store.record("new", RES, "hybrid", False)
     assert [e.query for e in store.list()] == ["new", "old"]
+
+
+_LEGACY_DDL = (
+    "CREATE TABLE query_history (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "created_at TEXT NOT NULL, query TEXT NOT NULL, request TEXT, "
+    "search_method TEXT NOT NULL, rerank INTEGER NOT NULL, "
+    "results_json TEXT NOT NULL, group_id TEXT NOT NULL, note_path TEXT, "
+    "query_emb BLOB NOT NULL, request_emb BLOB)")
+_LEGACY_ROW = (
+    "INSERT INTO query_history (created_at, query, search_method, rerank, "
+    "results_json, group_id, query_emb) VALUES ('t', 'old', 'hybrid', 0, '[]', 'g', x'00')")
+
+
+def _tables(path):
+    import sqlite3
+    with sqlite3.connect(str(path)) as conn:
+        return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def test_failed_migration_rolls_back_and_leaves_legacy_table_intact(tmp_path, monkeypatch):
+    import sqlite3
+    import src.features.query_history as qh
+    p = tmp_path / "legacy.db"
+    with sqlite3.connect(str(p)) as conn:
+        conn.execute(_LEGACY_DDL)
+        conn.execute(_LEGACY_ROW)
+    monkeypatch.setattr(qh, "_COLUMNS", qh._COLUMNS + ", no_such_column")
+    with pytest.raises(sqlite3.OperationalError):
+        QueryHistoryStore(p)
+    monkeypatch.undo()
+    assert _tables(p) == {"query_history", "sqlite_sequence"} or _tables(p) == {"query_history"}
+    with sqlite3.connect(str(p)) as conn:
+        assert conn.execute("SELECT query FROM query_history").fetchall() == [("old",)]
+    # a later start migrates successfully
+    assert [e.query for e in QueryHistoryStore(p).list()] == ["old"]
+
+
+def test_startup_recovers_rows_left_in_query_history_old(tmp_path):
+    import sqlite3
+    p = tmp_path / "half.db"
+    with sqlite3.connect(str(p)) as conn:
+        conn.execute(_LEGACY_DDL.replace("query_history", "query_history_old"))
+        conn.execute(_LEGACY_ROW.replace("query_history", "query_history_old"))
+        conn.execute(_LEGACY_DDL.replace("NOT NULL, request_emb", ", request_emb"))
+    store = QueryHistoryStore(p)
+    assert [e.query for e in store.list()] == ["old"]
+    assert "query_history_old" not in _tables(p)

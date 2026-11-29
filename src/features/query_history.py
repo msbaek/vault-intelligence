@@ -64,22 +64,40 @@ class QueryHistoryStore:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            conn.execute(_SCHEMA)
-            self._relax_legacy_embedding_columns(conn)
+        self._migrate()
 
-    @staticmethod
-    def _relax_legacy_embedding_columns(conn) -> None:
-        """Rebuild tables created with query_emb NOT NULL so NULL can be stored."""
-        info = {r[1]: r[3] for r in conn.execute("PRAGMA table_info(query_history)")}
-        if not info.get("query_emb"):
-            return
-        conn.execute("ALTER TABLE query_history RENAME TO query_history_old")
-        conn.execute(_SCHEMA)
-        conn.execute(
-            f"INSERT INTO query_history ({_COLUMNS}, query_emb, request_emb) "
-            f"SELECT {_COLUMNS}, query_emb, request_emb FROM query_history_old")
-        conn.execute("DROP TABLE query_history_old")
+    def _migrate(self) -> None:
+        """Create the schema; rebuild a legacy table (query_emb NOT NULL) atomically.
+
+        Runs in one explicit transaction so a failure leaves the original table
+        untouched. Rows stranded in query_history_old by an earlier non-atomic
+        rebuild are merged back.
+        """
+        conn = sqlite3.connect(str(self.db_path), isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(_SCHEMA)
+                tables = {r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if "query_history_old" not in tables:
+                    info = {r[1]: r[3] for r in conn.execute(
+                        "PRAGMA table_info(query_history)")}
+                    if info.get("query_emb"):
+                        conn.execute("ALTER TABLE query_history RENAME TO query_history_old")
+                        tables.add("query_history_old")
+                        conn.execute(_SCHEMA)
+                if "query_history_old" in tables:
+                    conn.execute(
+                        f"INSERT OR IGNORE INTO query_history ({_COLUMNS}, query_emb, request_emb) "
+                        f"SELECT {_COLUMNS}, query_emb, request_emb FROM query_history_old")
+                    conn.execute("DROP TABLE query_history_old")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
 
     @contextmanager
     def _connect(self):
