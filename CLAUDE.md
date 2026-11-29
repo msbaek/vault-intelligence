@@ -355,7 +355,8 @@ results = client.search(query="TDD", top_k=10, rerank=True)
 | `/health` | GET | - | 서버 상태 (`status`, `document_count`, `indexed`) |
 | `/search` | GET | `query`, `top_k`, `threshold`, `search_method`, `rerank` | 검색 |
 | `/reindex` | POST | `force` | 인덱스 재구축 |
-| `/search` (기록) | GET | `record=true`, `request`, `group_id` | 검색을 이력에 기록, 응답에 `history_id` 추가 |
+| `/search` (기록) | GET | `record=true`, `request`, `group_id` | 검색을 이력에 기록, 응답에 `history_id` 추가. `record` 기본값은 false이며 `request`·`group_id`는 `record=true`일 때만 적용 |
+| `/history` | GET | `limit`, `offset` | 질의 이력 목록 조회 |
 | `/history/similar` | GET | `query`, `top_k` | 유사한 과거 질의 group 조회 |
 | `/history/groups/{group_id}/note` | POST | body `{"note_path": "..."}` | group에 결론 노트 연결 (미지의 group은 404) |
 
