@@ -20,11 +20,11 @@
 set -uo pipefail
 
 # --- 실행 파일 경로 (launchd 환경 대비) ---
-export PATH="/Users/msbaek/.local/bin:/Users/msbaek/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME/.local/bin:$HOME/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # VIS_REINDEX_* overrides exist for tests (tests/test_nightly_reindex.py) so they never
 # touch the real daemon, reindex, Slack, or Things.
-VIS="${VIS_REINDEX_VIS:-/Users/msbaek/.local/bin/vis}"
-VISD="${VIS_REINDEX_VISD:-/Users/msbaek/bin/visd}"
+VIS="${VIS_REINDEX_VIS:-$HOME/.local/bin/vis}"
+VISD="${VIS_REINDEX_VISD:-$HOME/bin/visd}"
 NOTIFIER="${VIS_REINDEX_NOTIFIER:-/opt/homebrew/bin/terminal-notifier}"
 OPEN="${VIS_REINDEX_OPEN:-/usr/bin/open}"
 CAFFEINATE="/usr/bin/caffeinate"
@@ -146,7 +146,7 @@ date +%s > "$LOCK_DIR/started_at"
 trap 'rmdir "$LOCK_DIR" 2>/dev/null || rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
 
 # --- 작업 디렉토리 고정 (launchd는 cwd=/ 로 실행 → vis의 상대경로 models/·cache/ 대비) ---
-REPO_DIR="/Users/msbaek/git/vault-intelligence"
+REPO_DIR="$HOME/git/vault-intelligence"
 if ! cd "$REPO_DIR"; then
   echo "[$(ts)] ❌ repo 디렉토리 접근 불가: $REPO_DIR" | tee -a "$RUN_LOG"
   notify "vis reindex ⚠️ 실패" "repo 디렉토리 접근 불가: $REPO_DIR" "Basso"
